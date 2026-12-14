@@ -57,13 +57,12 @@ import com.github.damontecres.wholphin.ui.components.ContextMenuDialog
 import com.github.damontecres.wholphin.ui.components.GridClickActions
 import com.github.damontecres.wholphin.ui.components.ListItemWrapper
 import com.github.damontecres.wholphin.ui.components.MusicContextActions
-import com.github.damontecres.wholphin.ui.components.Optional
 import com.github.damontecres.wholphin.ui.components.TextButton
 import com.github.damontecres.wholphin.ui.components.ViewOptions
 import com.github.damontecres.wholphin.ui.components.ViewOptionsType
-import com.github.damontecres.wholphin.ui.data.AddPlaylistViewModel
 import com.github.damontecres.wholphin.ui.data.PlaylistSortOptions
 import com.github.damontecres.wholphin.ui.data.SortAndDirection
+import com.github.damontecres.wholphin.ui.data.rememberAddToPlaylistDialog
 import com.github.damontecres.wholphin.ui.detail.music.MusicQueueMarker
 import com.github.damontecres.wholphin.ui.detail.music.MusicViewModel
 import com.github.damontecres.wholphin.ui.enableMarquee
@@ -96,7 +95,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.exception.InvalidStatusException
-import org.jellyfin.sdk.api.client.extensions.playlistsApi
+import org.jellyfin.sdk.api.client.extensions.playlistApi
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
@@ -149,7 +148,7 @@ class PlaylistViewModel
                     val canEdit =
                         user?.let { user ->
                             try {
-                                val permission by api.playlistsApi.getPlaylistUser(itemId, user.id)
+                                val permission by api.playlistApi.getPlaylistUser(itemId, user.id)
                                 permission.canEdit
                             } catch (ex: CancellationException) {
                                 throw ex
@@ -243,7 +242,7 @@ class PlaylistViewModel
         ) {
             viewModelScope.launchIO {
                 try {
-                    api.playlistsApi.removeItemFromPlaylist(
+                    api.playlistApi.removeItemFromPlaylist(
                         this@PlaylistViewModel.itemId.toServerString(),
                         listOf(itemId.toServerString()),
                     )
@@ -270,7 +269,7 @@ class PlaylistViewModel
         ) {
             viewModelScope.launchIO {
                 val newIndex = index + if (direction == MoveDirection.UP) -1 else 1
-                api.playlistsApi.moveItem(
+                api.playlistApi.moveItem(
                     playlistId = this@PlaylistViewModel.itemId.toServerString(),
                     itemId = itemId.toServerString(),
                     newIndex = newIndex,
@@ -313,7 +312,6 @@ fun PlaylistDetails(
         hiltViewModel<PlaylistViewModel, PlaylistViewModel.Factory>(
             creationCallback = { it.create(destination.itemId, collectionViewModel.state) },
         ),
-    addToPlaylistViewModel: AddPlaylistViewModel = hiltViewModel(),
 ) {
     val state by collectionViewModel.state.collectAsState()
     val playlistState by viewModel.state.collectAsState()
@@ -322,8 +320,7 @@ fun PlaylistDetails(
 
     var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
     var showConfirmTypeDialog by remember { mutableStateOf<Triple<Int, BaseItem, Boolean>?>(null) }
-    var showPlaylistDialog by remember { mutableStateOf<Optional<UUID>>(Optional.absent()) }
-    val addPlaylistState by addToPlaylistViewModel.playlistState.collectAsState()
+    val showPlaylistDialog = rememberAddToPlaylistDialog()
 
     fun play(
         index: Int,
@@ -345,7 +342,7 @@ fun PlaylistDetails(
             }
 
             MediaType.AUDIO -> {
-                viewModel.play(item, index, shuffle)
+                viewModel.play(item, index, shuffle, state.filter, state.sortAndDirection)
             }
 
             else -> {
@@ -382,10 +379,7 @@ fun PlaylistDetails(
                         onClickFavorite = { id, favorite ->
                             collectionViewModel.setFavorite(index, id, favorite)
                         },
-                        onClickAddPlaylist = { itemId ->
-                            addToPlaylistViewModel.loadPlaylists()
-                            showPlaylistDialog.makePresent(itemId)
-                        },
+                        onClickAddPlaylist = showPlaylistDialog::showFor,
                         onClickRemoveFromQueue = { _, _ -> },
                         onDeleteItem = { collectionViewModel.deleteItem(index, item) },
                         onRemoveFromPlaylist = viewModel::removeFromPlaylist,
@@ -413,10 +407,7 @@ fun PlaylistDetails(
                         onClickFavorite = { id, favorite ->
                             collectionViewModel.setFavorite(index, id, favorite)
                         },
-                        onClickAddPlaylist = { itemId ->
-                            addToPlaylistViewModel.loadPlaylists()
-                            showPlaylistDialog.makePresent(itemId)
-                        },
+                        onClickAddPlaylist = showPlaylistDialog::showFor,
                         onSendMediaInfo = collectionViewModel::sendReportFor,
                         onDeleteItem = { collectionViewModel.deleteItem(index, item) },
                         onClickAddToQueue = { viewModel.addToQueue(it, 0) },
@@ -514,24 +505,7 @@ fun PlaylistDetails(
             onCancel = { showConfirmTypeDialog = null },
         )
     }
-    showPlaylistDialog.compose { itemId ->
-        PlaylistDialog(
-            title = stringResource(R.string.add_to_playlist),
-            state = addPlaylistState,
-            onDismissRequest = { showPlaylistDialog.makeAbsent() },
-            onClick = {
-                addToPlaylistViewModel.addToPlaylist(it.id, itemId)
-                showPlaylistDialog.makeAbsent()
-            },
-            createEnabled = true,
-            onCreatePlaylist = {
-                addToPlaylistViewModel.createPlaylistAndAddItem(it, itemId)
-                showPlaylistDialog.makeAbsent()
-            },
-            onSearch = addToPlaylistViewModel::loadPlaylists,
-            elevation = 3.dp,
-        )
-    }
+    showPlaylistDialog.Compose()
 }
 
 @Composable
